@@ -17,6 +17,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Added .ai-instructions and ai/local/index.md from cs-template standard
 - Added investigation of replacing gickup with a bare git clone/fetch script
 ### Fixed
+- egress takes a lock and uses a unique temp file, so concurrent runs no longer FileNotFoundError
 - Fixed docker-compose.yml trailing blank line
 - Fixed conf.yml comment formatting
 - `./update` now re-runs itself after `git pull` so script changes apply on the same run

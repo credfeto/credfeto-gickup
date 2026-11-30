@@ -25,6 +25,7 @@ anything else only logs them ("gku-egress-unmatched: ", 30 a minute) and lets
 them through.
 """
 
+import fcntl
 import ipaddress
 import json
 import os
@@ -140,8 +141,10 @@ def load_cache():
 def save_cache(resolved):
     """Atomically replaces the cache of resolved addresses."""
     os.makedirs(STATE_DIR, exist_ok=True)
-    tmp = CACHE_FILE + ".tmp"
-    with open(tmp, "w", encoding=ENCODING) as f:
+    # Unique temp name: a fixed ".tmp" let two concurrent runs replace each
+    # other's file and fail with FileNotFoundError.
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, suffix=".json")
+    with os.fdopen(fd, "w", encoding=ENCODING) as f:
         json.dump(resolved, f, indent=1, sort_keys=True)
     os.replace(tmp, CACHE_FILE)
 
@@ -368,11 +371,17 @@ def main():
     """Renders the table and loads it when it differs from the loaded one."""
     if os.geteuid() != 0:
         sys.exit("egress: must run as root")
-    enforce = read_enforce()
-    text = render(gather_sets(), default_gateways(), enforce)
-    if text == loaded():
-        return
-    load(text)
+    # The refresh timer and the firewall sync can start in the same second;
+    # serialise runs so they don't race over the cache and the loaded table.
+    os.makedirs(STATE_DIR, exist_ok=True)
+    lock_path = os.path.join(STATE_DIR, "egress.lock")
+    with open(lock_path, "w", encoding=ENCODING) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        enforce = read_enforce()
+        text = render(gather_sets(), default_gateways(), enforce)
+        if text == loaded():
+            return
+        load(text)
     mode = "enforcing" if enforce else "observation mode"
     log(f"loaded table inet {TABLE} ({mode})")
 
