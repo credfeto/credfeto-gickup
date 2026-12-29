@@ -28,10 +28,11 @@ The tokens never reach a command line, the environment or a mirror's config.
 
 Set in `.env` in the checkout's root:
 
-| Variable                      | Default                                                   | Meaning                                                                        |
-|-------------------------------|-----------------------------------------------------------|--------------------------------------------------------------------------------|
-| `GICKUP_BACKUP_DEST`          | `/data/gickup`                                            | Where the mirrors live; run `./update` after changing it                       |
-| `GICKUP_BACKUP_GITHUB_OWNERS` | `credfeto funfair-tech dnyw4l3n13 steward-warden prpixie` | Space-separated GitHub users and organisations whose repositories are mirrored |
+| Variable                      | Default                                                   | Meaning                                                                          |
+|-------------------------------|-----------------------------------------------------------|----------------------------------------------------------------------------------|
+| `GICKUP_BACKUP_DEST`          | `/data/gickup`                                            | Where the mirrors live; run `./update` after changing it                         |
+| `GICKUP_BACKUP_GITHUB_OWNERS` | `credfeto funfair-tech dnyw4l3n13 steward-warden prpixie` | Space-separated GitHub users and organisations whose repositories are mirrored   |
+| `UPDATE_MINUTE`               | `50`                                                      | Minute of each hour `gickup-update.timer` runs `update`; see "Scheduled updates" |
 
 ### Running it
 
@@ -52,6 +53,22 @@ sudo systemctl unset-environment GICKUP_BACKUP_DRY_RUN
 
 Stopping the service (`sudo systemctl stop gickup-backup`) lets the repository being fetched finish, for up to 500 seconds, then stops before the next one.
 
+## Scheduled updates
+
+`update` installs and enables `gickup-update.timer`, which runs `update` as root every hour at minute `UPDATE_MINUTE` (from `.env`; default 50) through `gickup-update.service` and the `/usr/local/sbin/gickup-update` link to the checkout's `update`. A run:
+
+- is skipped, with exit 0 and a log line, while `gickup-backup.service` is running, so a backup is never interrupted; the next slot updates instead;
+- pulls the checkout (`git pull --ff-only`, as the checkout's owner when run as root) and re-runs the new `update` when that changed it;
+- installs the backup service (`backup/install`) and the host firewall (`firewall/configure`) only when the pull brought new commits. A manual `./update` always installs;
+- re-renders and reloads the timer only when `UPDATE_MINUTE` or the units changed.
+
+A manual run and the timer share `/run/gickup-update.lock`: a timer run that finds it held is skipped (exit 75, a success for the unit), and a manual run fails with `Another update is already running`. A failed run, including an `UPDATE_MINUTE` that is not a single minute 0-59, exits non-zero and shows in `systemctl --failed`. Run `./update` after changing `UPDATE_MINUTE`.
+
+```sh
+systemctl list-timers gickup-update.timer
+sudo journalctl -u gickup-update --since today
+```
+
 ## Host firewall
 
 `update` runs `firewall/configure`, which locks the gickup host's egress down with one nftables table, `inet gku_egress`, built and loaded by `firewall/egress`:
@@ -67,7 +84,7 @@ The whole table, address sets included, is replaced in a single `nft -f` transac
 Two timers keep it current:
 
 - `gickup-egress-refresh.timer` (30 seconds after boot, then every 10 minutes) rebuilds the table's address sets for destinations without a stable address: names resolved from DNS (a name that does not resolve keeps its last good addresses), plus GitHub's and Cloudflare's published ranges (`firewall/github-egress-ranges` and `firewall/cloudflare-egress-ranges`). It only loads the table when it differs from the loaded one.
-- `gickup-firewall-sync.timer` (every 15 minutes) pulls the checkout and re-runs `firewall/configure` when anything under `firewall/` changed since the commit it last applied. Backup service changes still wait for `update`.
+- `gickup-firewall-sync.timer` (every 15 minutes) pulls the checkout and re-runs `firewall/configure` when anything under `firewall/` changed since the commit it last applied. Backup service changes wait for `update` (see "Scheduled updates").
 
 The `Repo: Update egress ranges` workflow regenerates the two range files daily and commits any change to main, refusing a list that has shrunk by more than a fifth.
 
