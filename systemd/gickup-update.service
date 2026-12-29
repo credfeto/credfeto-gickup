@@ -1,0 +1,17 @@
+[Unit]
+Description=Update the gickup host from its repo (./update)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The lock a manual ./update takes too, so the two never overlap. A run that
+# finds it held is skipped (exit 75) rather than failed. ./update installs
+# /usr/local/sbin/gickup-update as a symlink to itself; keep the lock path in
+# sync with ./update.
+ExecStart=/usr/bin/flock -n -E 75 /run/gickup-update.lock /usr/local/sbin/gickup-update
+SuccessExitStatus=75
+Environment=GICKUP_UPDATE_LOCKED=1
+Environment=GICKUP_UPDATE_TRIGGER=timer
+# A hung pull must not hold the lock for ever.
+TimeoutStartSec=30min

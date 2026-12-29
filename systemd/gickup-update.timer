@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly update of the gickup host (./update)
+
+[Timer]
+# @UPDATE_MINUTE@ is replaced by ./update: UPDATE_MINUTE from .env, else 50.
+OnCalendar=*-*-* *:@UPDATE_MINUTE@:00
+Persistent=false
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target
