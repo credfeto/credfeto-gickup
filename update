@@ -7,7 +7,8 @@
 # Run it by hand as a user with sudo, or as root. gickup-update.timer runs it
 # as root every hour at UPDATE_MINUTE (see README.md, "Scheduled updates");
 # this script installs and enables that timer itself. A manual run and the
-# timer never overlap: both hold /run/gickup-update.lock.
+# timer never overlap: both hold /run/gickup-update.lock, which firewall/sync
+# also holds while it pulls, so no two jobs pull the checkout at once.
 #
 # While gickup-backup.service is running, the update is skipped (exit 0), so a
 # backup is never interrupted. A run from the timer with no new commits pulls,
@@ -168,7 +169,8 @@ SELF="$(readlink -f "$0")"
 BASEDIR="$(dirname "${SELF}")"
 ENV_FILE="${BASEDIR}/.env"
 # GICKUP_UPDATE_ROOT moves these under another directory; only the tests set
-# it. Keep the lock path in sync with systemd/gickup-update.service.
+# it. Keep the lock path in sync with systemd/gickup-update.service and
+# firewall/sync.
 LOCK_FILE="${GICKUP_UPDATE_ROOT:-}/run/gickup-update.lock"
 UPDATE_LINK="${GICKUP_UPDATE_ROOT:-}/usr/local/sbin/gickup-update"
 SYSTEMD_DIR="${GICKUP_UPDATE_ROOT:-}/etc/systemd/system"

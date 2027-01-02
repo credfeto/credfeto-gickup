@@ -140,19 +140,54 @@ set_env() {
     [ ! -s "${FAKE_LOG}/installs" ]
 }
 
-@test "the service skips with exit 75, a success status, while another update holds the lock" {
+@test "the service waits for the lock, then skips with exit 75, a success status, if it stays held" {
     SERVICE="${REPO_ROOT}/systemd/gickup-update.service"
     grep -qxF 'SuccessExitStatus=75' "${SERVICE}"
     COMMAND="$(sed -n 's/^ExecStart=//p' "${SERVICE}")"
-    [[ "${COMMAND}" == "/usr/bin/flock -n -E 75 /run/gickup-update.lock /usr/local/sbin/gickup-update" ]]
+    [[ "${COMMAND}" == "/usr/bin/flock -w 120 -E 75 /run/gickup-update.lock /usr/local/sbin/gickup-update" ]]
 
+    # The same command with a 1 second wait, so the test does not take 2 minutes.
     touch "${LOCK_FILE}"
     exec 9< "${LOCK_FILE}"
     flock -n 9
-    GICKUP_UPDATE_LOCKED=1 GICKUP_UPDATE_TRIGGER=timer run flock -n -E 75 "${LOCK_FILE}" "${CHECKOUT}/update"
+    GICKUP_UPDATE_LOCKED=1 GICKUP_UPDATE_TRIGGER=timer run flock -w 1 -E 75 "${LOCK_FILE}" "${CHECKOUT}/update"
     exec 9<&-
     [ "${status}" -eq 75 ]
     [ ! -s "${FAKE_LOG}/installs" ]
+}
+
+@test "the service runs once a lock held briefly by another job is released" {
+    new_upstream_commit "second"
+    touch "${LOCK_FILE}"
+    READY="${BATS_TEST_TMPDIR}/holder-ready"
+    flock "${LOCK_FILE}" sh -c 'touch "$1"; sleep 2' sh "${READY}" 3>&- &
+    HOLDER=$!
+    timeout 10 sh -c 'until [ -e "$1" ]; do sleep 0.1; done' sh "${READY}"
+
+    GICKUP_UPDATE_LOCKED=1 GICKUP_UPDATE_TRIGGER=timer run flock -w 120 -E 75 "${LOCK_FILE}" "${CHECKOUT}/update"
+    wait "${HOLDER}"
+    [ "${status}" -eq 0 ]
+    [ "$(git -C "${CHECKOUT}" rev-parse HEAD)" = "$(git -C "${ORIGIN}" rev-parse main)" ]
+    [ -s "${FAKE_LOG}/installs" ]
+}
+
+@test "firewall/sync takes the same lock as ./update and the service, without waiting" {
+    UPDATE_LOCK="$(sed -n 's|^LOCK_FILE="\$.GICKUP_UPDATE_ROOT:-.\(.*\)"$|\1|p' "${REPO_ROOT}/update")"
+    SYNC_LOCK="$(sed -n 's|^UPDATE_LOCK_FILE="\(.*\)"$|\1|p' "${REPO_ROOT}/firewall/sync")"
+    SERVICE_LOCK="$(sed -n 's|^ExecStart=/usr/bin/flock .* \(/[^ ]*\) /usr/local/sbin/gickup-update$|\1|p' \
+        "${REPO_ROOT}/systemd/gickup-update.service")"
+    [ "${UPDATE_LOCK}" = "/run/gickup-update.lock" ]
+    [ "${SYNC_LOCK}" = "${UPDATE_LOCK}" ]
+    [ "${SERVICE_LOCK}" = "${UPDATE_LOCK}" ]
+    grep -qxE 'exec 8> "\$\{UPDATE_LOCK_FILE\}"' "${REPO_ROOT}/firewall/sync"
+    grep -qxF 'if ! flock -n 8; then' "${REPO_ROOT}/firewall/sync"
+}
+
+@test "every script that pulls the checkout pulls fast-forward only" {
+    PULLS="$(grep -hE '^[^#]*(git|repo_git)( -C "[^"]*")? pull( |$)' "${REPO_ROOT}/update" "${REPO_ROOT}/firewall/sync")"
+    [ "$(printf '%s\n' "${PULLS}" | wc -l)" -eq 2 ]
+    run grep -vF -- ' pull --ff-only' <<< "${PULLS}"
+    [ "${status}" -eq 1 ]
 }
 
 @test "a manual run with no new commits still installs, with the checkout as a safe.directory" {

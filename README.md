@@ -62,7 +62,7 @@ Stopping the service (`sudo systemctl stop gickup-backup`) lets the repository b
 - installs the backup service (`backup/install`) and the host firewall (`firewall/configure`) only when the pull brought new commits. A manual `./update` always installs;
 - re-renders and reloads the timer only when `UPDATE_MINUTE` or the units changed.
 
-A manual run and the timer share `/run/gickup-update.lock`: a timer run that finds it held is skipped (exit 75, a success for the unit), and a manual run fails with `Another update is already running`. A failed run, including an `UPDATE_MINUTE` that is not a single minute 0-59, exits non-zero and shows in `systemctl --failed`. Run `./update` after changing `UPDATE_MINUTE`.
+A manual run, the timer and `gickup-firewall-sync.service` share `/run/gickup-update.lock`, so only one of them pulls the checkout at a time: a timer run waits up to 120 seconds for it and is then skipped (exit 75, a success for the unit), a firewall sync that finds it held skips that run (exit 0), and a manual run fails with `Another update is already running`. A failed run, including an `UPDATE_MINUTE` that is not a single minute 0-59, exits non-zero and shows in `systemctl --failed`. Run `./update` after changing `UPDATE_MINUTE`.
 
 ```sh
 systemctl list-timers gickup-update.timer
@@ -84,7 +84,7 @@ The whole table, address sets included, is replaced in a single `nft -f` transac
 Two timers keep it current:
 
 - `gickup-egress-refresh.timer` (30 seconds after boot, then every 10 minutes) rebuilds the table's address sets for destinations without a stable address: names resolved from DNS (a name that does not resolve keeps its last good addresses), plus GitHub's and Cloudflare's published ranges (`firewall/github-egress-ranges` and `firewall/cloudflare-egress-ranges`). It only loads the table when it differs from the loaded one.
-- `gickup-firewall-sync.timer` (every 15 minutes) pulls the checkout and re-runs `firewall/configure` when anything under `firewall/` changed since the commit it last applied. Backup service changes wait for `update` (see "Scheduled updates").
+- `gickup-firewall-sync.timer` (every 15 minutes) pulls the checkout and re-runs `firewall/configure` when anything under `firewall/` changed since the commit it last applied. It holds the update lock while it runs and skips while `update` is running. Backup service changes wait for `update` (see "Scheduled updates").
 
 The `Repo: Update egress ranges` workflow regenerates the two range files daily and commits any change to main, refusing a list that has shrunk by more than a fifth.
 
