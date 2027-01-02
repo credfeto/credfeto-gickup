@@ -22,6 +22,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Fixed docker-compose.yml trailing blank line
 - Fixed conf.yml comment formatting
 - `./update` now re-runs itself after `git pull` so script changes apply on the same run
+- gickup-firewall-sync shares the ./update lock and gickup-update waits for it, so pulls never race
 ### Changed
 - Watchtower uses WATCHTOWER_SCHEDULE (overridable via .env) with cleanup; added example .env
 - Host egress firewall is now one atomically loaded nftables table (`inet gku_egress`)
